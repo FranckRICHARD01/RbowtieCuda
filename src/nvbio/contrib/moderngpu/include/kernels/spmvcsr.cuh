@@ -35,6 +35,7 @@
 #pragma once
 
 #include "../mgpuhost.cuh"
+#include "../device/devicetypes.cuh"	// mgpu::binary_function (see note there)
 #include "../kernels/segreduce.cuh"
 #include "../kernels/bulkinsert.cuh"
 
@@ -359,7 +360,7 @@ MGPU_HOST void SpmvCsrHost(MatrixIt matrix_global, ColsIt cols_global, int nz,
 // Spmv host functions
 
 template<typename T>
-struct spmv_pass_through : public std::binary_function<T, T, T> {
+struct spmv_pass_through : public mgpu::binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a; }
 };
 

@@ -29,7 +29,7 @@
 
 #include <stdio.h>
 
-#if WIN32
+#if defined(_WIN32)
 extern unsigned int TEXT_BLUE;
 extern unsigned int TEXT_RED;
 extern unsigned int TEXT_GREEN;

@@ -53,7 +53,7 @@ namespace nvbio {
 #define M_PI_2 (2.0 * M_PI)
 #endif
 
-#if WIN32
+#if defined(_WIN32)
 #include <float.h>
 
 inline bool is_finite(const double x) { return _finite(x) != 0; }

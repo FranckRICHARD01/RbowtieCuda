@@ -70,31 +70,46 @@ namespace mgpu {
 const int WARP_SIZE = 32;
 const int LOG_WARP_SIZE = 5;
 
+// std::binary_function was deprecated in C++11 and *removed* in C++17, so with
+// -std=c++20 MSVC (and newer libstdc++/libc++) no longer provides it at all --
+// the operators below inherited from it and would fail to compile. This is the
+// replacement for the MSVC-only workaround left commented-out above: same three
+// typedefs, but in namespace mgpu, so it is defined on every compiler and every
+// language level (ctascan.cuh and ctasegscan.cuh still read Op::first_argument_type
+// and Op::result_type, so the typedefs must stay).
+template <class Arg1, class Arg2, class Result>
+struct binary_function
+{
+	typedef Arg1 first_argument_type;
+	typedef Arg2 second_argument_type;
+	typedef Result result_type;
+};
+
 ////////////////////////////////////////////////////////////////////////////////
 // Device-side comparison operators
 
 template<typename T>
-struct less : public std::binary_function<T, T, bool> {
+struct less : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a < b; }
 };
 template<typename T>
-struct less_equal : public std::binary_function<T, T, bool> {
+struct less_equal : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a <= b; }
 };
 template<typename T>
-struct greater : public std::binary_function<T, T, bool> {
+struct greater : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a > b; }
 };
 template<typename T>
-struct greater_equal : public std::binary_function<T, T, bool> {
+struct greater_equal : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a >= b; }
 };
 template<typename T>
-struct equal_to : public std::binary_function<T, T, bool> {
+struct equal_to : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a == b; }
 };
 template<typename T>
-struct not_equal_to : public std::binary_function<T, T, bool> {
+struct not_equal_to : public binary_function<T, T, bool> {
 	MGPU_HOST_DEVICE bool operator()(T a, T b) { return a != b; }
 };
 
@@ -102,47 +117,47 @@ struct not_equal_to : public std::binary_function<T, T, bool> {
 // Device-side arithmetic operators
 
 template<typename T>
-struct plus : public std::binary_function<T, T, T> {
+struct plus : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a + b; }
 };
 
 template<typename T>
-struct minus : public std::binary_function<T, T, T> {
+struct minus : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a - b; }
 };
 
 template<typename T>
-struct multiplies : public std::binary_function<T, T, T> {
+struct multiplies : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a * b; }
 };
 
 template<typename T>
-struct modulus : public std::binary_function<T, T, T> {
+struct modulus : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a % b; }
 };
 
 template<typename T>
-struct bit_or : public std::binary_function<T, T, T> {
+struct bit_or : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a | b; }
 };
 
 template<typename T>
-struct bit_and : public std::binary_function<T, T, T> {
+struct bit_and : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a & b; }
 };
 
 template<typename T>
-struct bit_xor : public std::binary_function<T, T, T> {
+struct bit_xor : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return a ^ b; }
 };
 
 template<typename T>
-struct maximum : public std::binary_function<T, T, T> {
+struct maximum : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return max(a, b); }
 };
 
 template<typename T>
-struct minimum : public std::binary_function<T, T, T> {
+struct minimum : public binary_function<T, T, T> {
 	MGPU_HOST_DEVICE T operator()(T a, T b) { return min(a, b); }
 };
 

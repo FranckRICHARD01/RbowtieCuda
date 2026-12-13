@@ -34,7 +34,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#if WIN32
+#if defined(_WIN32)
 #include <windows.h>
 #else
 #include <stdarg.h>

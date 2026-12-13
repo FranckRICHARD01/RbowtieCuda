@@ -39,12 +39,38 @@
 
 
 
-#ifdef _MSC_VER
+// Random number support: two generations of the same facility exist.
+//   * C++11 <random>        -> std::uniform_int_distribution / std::uniform_real_distribution
+//   * pre-C++11 <tr1/random> -> std::tr1::uniform_int        / std::tr1::uniform_real
+// The two spellings are *not* interchangeable, so the namespace and the class
+// names have to be selected together.  Test for the language level and for the
+// header instead of for the compiler: MSVC has only ever shipped the C++11 one,
+// while libstdc++ no longer provides a usable <tr1/random> from C++17 on, so a
+// "not MSVC means TR1" test breaks every modern GCC build.
+#if defined(_MSVC_LANG) && _MSVC_LANG > __cplusplus
+#  define MGPU_CPLUSPLUS _MSVC_LANG
+#else
+#  define MGPU_CPLUSPLUS __cplusplus
+#endif
+
+#if defined(__has_include)
+#  if MGPU_CPLUSPLUS >= 201103L && __has_include(<random>)
+#    define MGPU_HAVE_STD_RANDOM 1
+#  endif
+#elif MGPU_CPLUSPLUS >= 201103L || defined(_MSC_VER)
+#  define MGPU_HAVE_STD_RANDOM 1
+#endif
+
+#ifdef MGPU_HAVE_STD_RANDOM
 #include <random>
 #define MGPU_RAND_NS std
+#define MGPU_UNIFORM_INT uniform_int_distribution
+#define MGPU_UNIFORM_REAL uniform_real_distribution
 #else
 #include <tr1/random>
 #define MGPU_RAND_NS std::tr1
+#define MGPU_UNIFORM_INT uniform_int
+#define MGPU_UNIFORM_REAL uniform_real
 #endif
 
 namespace mgpu {
@@ -145,27 +171,27 @@ const char* TypeIdString(const std::type_info& ti) {
 MGPU_RAND_NS::mt19937 mt19937;
 
 int Rand(int min, int max) {
-	MGPU_RAND_NS::uniform_int<int> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_INT<int> r(min, max);
 	return r(mt19937);
 }
 int64 Rand(int64 min, int64 max) {
-	MGPU_RAND_NS::uniform_int<int64> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_INT<int64> r(min, max);
 	return r(mt19937);
 }
 uint Rand(uint min, uint max) {
-	MGPU_RAND_NS::uniform_int<uint> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_INT<uint> r(min, max);
 	return r(mt19937);
 }
 uint64 Rand(uint64 min, uint64 max) {
-	MGPU_RAND_NS::uniform_int<uint64> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_INT<uint64> r(min, max);
 	return r(mt19937);
 }
 float Rand(float min, float max) {
-	MGPU_RAND_NS::uniform_real<float> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_REAL<float> r(min, max);
 	return r(mt19937);
 }
 double Rand(double min, double max) {
-	MGPU_RAND_NS::uniform_real<double> r(min, max);
+	MGPU_RAND_NS::MGPU_UNIFORM_REAL<double> r(min, max);
 	return r(mt19937);
 }
 

@@ -324,7 +324,7 @@ bool SequenceDataFile_SAM::parseReferenceSequenceLine(char *start)
     }
 
     char *endptr = NULL;
-#if WIN32
+#if defined(_WIN32)
     uint64 len = strtol(seq_len, &endptr, 10);
 #else
     uint64 len = strtoll(seq_len, &endptr, 10);

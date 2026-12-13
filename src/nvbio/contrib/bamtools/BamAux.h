@@ -24,6 +24,13 @@
 #include <utility>
 #include <vector>
 
+// See nvbio/io/output/output_debug.h: the Windows SDK (<nb30.h>, via
+// <windows.h>) defines DUPLICATE as 0x06, which would clobber the SAM flag
+// enumerator of the same name used below.
+#if defined(_WIN32) && defined(DUPLICATE)
+#undef DUPLICATE
+#endif
+
 namespace BamTools {
 
 // BAM constants

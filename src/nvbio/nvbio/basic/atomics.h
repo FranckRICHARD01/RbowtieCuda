@@ -141,7 +141,7 @@ uint64 atomic_or(uint64* value, const uint64 op)
   #endif
 }
 
-#if defined(WIN32)
+#if defined(_WIN32)
 
 int32 atomic_increment(int32 volatile *value);
 int64 atomic_increment(int64 volatile *value);

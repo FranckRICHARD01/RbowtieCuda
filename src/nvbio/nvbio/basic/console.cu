@@ -68,7 +68,7 @@ std::string retokenize(const char* format, const char* prefix)
     return new_format;
 }
 
-#if WIN32
+#if defined(_WIN32)
 #include <nvbio/basic/threads.h>
 #include <windows.h>
 

@@ -264,6 +264,18 @@ namespace nvbio
             // \param aligner           alignment algorithm
             // \param ref_alignment     reference alignment string
             //
+            // NOTE (Windows port): the self-allocating alignment_traceback() /
+            // banded_alignment_traceback() overloads declare their whole scratch -- the DP column,
+            // the checkpoint bank and the packed submatrix -- as *stack* arrays whose sizes are
+            // proportional to the MAX_PATTERN_LEN / MAX_TEXT_LEN template arguments. With the
+            // previous hard-coded 1024 bounds, a single WFA traceback frame measured 5,124,496 bytes
+            // (-fstack-usage): that fits the 8MB default stack of a Linux thread but overflows the
+            // 1MB default stack reserve of a Windows executable, which then dies with
+            // STATUS_STACK_OVERFLOW (0xC00000FD) -- reported through system2() as
+            // "Process exited with status 253" (0xFD). Those bounds only size scratch buffers, so
+            // they are now derived from the actual pattern (M) and text (N) lengths of each test,
+            // slightly padded, which leaves the produced alignments unchanged.
+            //
             template <uint32 BLOCKDIM, uint32 N, uint32 M, typename aligner_type>
             void full(const char *test, const aligner_type aligner, const char *ref_alignment)
             {
@@ -311,7 +323,7 @@ namespace nvbio
                 TestBacktracker backtracker;
                 backtracker.clear();
 
-                const Alignment<int32> aln = aln::alignment_traceback<1024u, 1024u, CHECKPOINTS>(
+                const Alignment<int32> aln = aln::alignment_traceback<M + 2u, N + 2u, CHECKPOINTS>(
                     aligner,
                     vector_view<const uint8 *>(M, str_hptr),
                     trivial_quality_string(),
@@ -527,7 +539,7 @@ namespace nvbio
                 TestBacktracker backtracker;
                 backtracker.clear();
 
-                const Alignment<int32> aln = aln::alignment_traceback<1024u, 1024u, CHECKPOINTS>(
+                const Alignment<int32> aln = aln::alignment_traceback<M + 2u, N + 2u, CHECKPOINTS>(
                     aligner,
                     vector_view<const uint8 *>(M, str_hptr),
                     trivial_quality_string(),
@@ -610,7 +622,7 @@ namespace nvbio
                 TestBacktracker backtracker;
                 backtracker.clear();
 
-                const Alignment<int32> aln = aln::banded_alignment_traceback<BAND_LEN, 1024u, CHECKPOINTS>(
+                const Alignment<int32> aln = aln::banded_alignment_traceback<BAND_LEN, M + 2u, CHECKPOINTS>(
                     aligner,
                     vector_view<const uint8 *>(M, str_hptr),
                     trivial_quality_string(),
@@ -719,7 +731,7 @@ namespace nvbio
                 TestBacktracker backtracker;
                 backtracker.clear();
 
-                const Alignment<int32> aln = aln::banded_alignment_traceback<BAND_LEN, 1024u, CHECKPOINTS>(
+                const Alignment<int32> aln = aln::banded_alignment_traceback<BAND_LEN, M + 2u, CHECKPOINTS>(
                     aligner,
                     vector_view<const uint8 *>(M, str_hptr),
                     trivial_quality_string(),

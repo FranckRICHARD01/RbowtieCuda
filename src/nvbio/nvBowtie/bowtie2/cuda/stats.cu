@@ -335,7 +335,7 @@ std::string device_file_name(const char* report, const uint32 i)
 //
 const char* local_file(const std::string& file_name)
 {
-  #if WIN32
+  #if defined(_WIN32)
     const size_t pos = file_name.find_last_of("/\\");
   #else
     const size_t pos = file_name.rfind('/');
