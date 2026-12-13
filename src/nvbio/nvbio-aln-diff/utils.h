@@ -210,7 +210,7 @@ inline int32 log_bin_range(const int32 bin)
 //
 inline const char* local_file(const std::string& file_name)
 {
-  #if WIN32
+  #if defined(_WIN32)
     const size_t pos = file_name.find_last_of("/\\");
   #else
     const size_t pos = file_name.rfind('/');

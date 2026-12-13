@@ -62,8 +62,8 @@ int32 wfah_alignment_score(
     typedef alignment_result<score_type> alignment;
 
 
-    const uint32 WARP_SIZE = 1u << cuda::Arch::LOG_WARP_SIZE;
-    const uint32 NUM_WARPS = BLOCKDIM >> cuda::Arch::LOG_WARP_SIZE;
+    const uint32 WARP_SIZE = 1u << nvbio_cuda::Arch::LOG_WARP_SIZE;
+    const uint32 NUM_WARPS = BLOCKDIM >> nvbio_cuda::Arch::LOG_WARP_SIZE;
 
     const uint32 M = str.length();
     const uint32 N = ref.length();
@@ -233,8 +233,8 @@ int32 wfah_alignment_score(
         // do a warp-wide max-scan to find the largest score (TODO: use a reduction instead)
         __shared__ volatile alignment sm_red [WARP_SIZE * NUM_WARPS * 2];
         volatile alignment *sm_warp_red = sm_red + WARP_SIZE * warp_id() * 2;
-        cuda::scan<32>(best_alignment, alignment::max_operator(), alignment::minimum_value(), sm_warp_red);
-        best_alignment = cuda::scan_total<32>(sm_warp_red);
+        nvbio_cuda::scan<32>(best_alignment, alignment::max_operator(), alignment::minimum_value(), sm_warp_red);
+        best_alignment = nvbio_cuda::scan_total<32>(sm_warp_red);
     }
 
     if (TYPE == GLOBAL)

@@ -1,19 +1,254 @@
-BT2_DIR = nvbio
+# Makefile.win -- Windows build of the nvbio C++/CUDA tools used by RbowtieCuda.
+#
+# WINDOWS ONLY. On Linux/macOS R uses src/Makefile, which is not read here, so
+# nothing in this file can affect a Linux installation.
+#
+# Design notes (why this file looks the way it does):
+#
+#  * R CMD INSTALL / RStudio run make from Rtools' sh.exe, whose PATH is NOT a
+#    Developer Command Prompt PATH: it can expose Rtools' CMake 3.31, a MinGW
+#    g++, and a newer MSVC toolset than CUDA accepts. Picking the wrong host
+#    compiler is what made cudafe++ die with 0xC0000005.
+#  * The Ninja generator ignores CMAKE_GENERATOR_TOOLSET, so the toolset cannot
+#    be pinned through CMakeLists.txt; it must be pinned through the environment
+#    (vcvars64.bat -vcvars_ver=...) plus explicit -D flags.
+#  * Quoting through sh -> cmd -> vcvars is fragile, so the recipe does not try:
+#    it *generates* ../build/cuda-build.bat with every resolved path baked in,
+#    then hands that single file to cmd. The .bat is kept on disk, so a failed
+#    build can be replayed by hand from a plain cmd window.
+#  * Everything is auto-detected (vswhere, toolset, CMake, Ninja) so a plain
+#    BiocManager::install("RbowtieCuda") from RStudio works with no manual
+#    environment setup. The literal paths are last-resort defaults only.
 
-.PHONY: clean all
+BT2_DIR = nvbio
+JOBS ?= 8
+
+# --- CUDA root ---------------------------------------------------------------
+# The CUDA installer exports CUDA_PATH system-wide, so on any machine where the
+# toolkit was installed normally -- Bioconductor builders included -- it is set.
+# When it is not (a shell that dropped it, a non-default install order), take the
+# newest toolkit under the default install location rather than baking one
+# particular CUDA version into this file.
+CUDA_DEFAULT_ROOT := C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA
+ifneq ($(CUDA_PATH),)
+  CUDA_ROOT := $(subst \,/,$(CUDA_PATH))
+else
+  CUDA_ROOT := $(shell ls -1d "$(CUDA_DEFAULT_ROOT)"/v* 2>/dev/null | sort -V | tail -n 1)
+  ifeq ($(CUDA_ROOT),)
+    CUDA_ROOT := $(CUDA_DEFAULT_ROOT)/v13.3
+  endif
+endif
+
+# --- Visual Studio / Build Tools root (vswhere autodetection) ----------------
+VSWHERE := C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe
+ifeq ($(VS_BUILDTOOLS_ROOT),)
+  VS_BUILDTOOLS_ROOT := $(shell if [ -f "$(VSWHERE)" ]; then "$(VSWHERE)" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>/dev/null | tr -d '\r' | head -n 1 | sed 's|\\|/|g'; fi)
+endif
+# vswhere misses a couple of real cases: a standalone Build Tools installed
+# without the VS installer, or an installer in a non-default folder. Before
+# giving up, look for a usable instance at the locations the installers use,
+# newest Visual Studio first. A Developer Command Prompt exports VCINSTALLDIR as
+# <VS root>/VC/, so building from such a prompt uses that very instance.
+VS_ROOT_FROM_ENV := $(patsubst %/VC,%,$(patsubst %/,%,$(subst \,/,$(VCINSTALLDIR))))
+ifeq ($(VS_BUILDTOOLS_ROOT),)
+  VS_BUILDTOOLS_ROOT := $(shell for root in "$(VS_ROOT_FROM_ENV)" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools" \
+      "C:/Program Files/Microsoft Visual Studio/18/BuildTools" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/18/Community" \
+      "C:/Program Files/Microsoft Visual Studio/18/Community" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/18/Professional" \
+      "C:/Program Files/Microsoft Visual Studio/18/Professional" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/18/Enterprise" \
+      "C:/Program Files/Microsoft Visual Studio/18/Enterprise" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools" \
+      "C:/Program Files/Microsoft Visual Studio/2022/BuildTools" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/Community" \
+      "C:/Program Files/Microsoft Visual Studio/2022/Community" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/Professional" \
+      "C:/Program Files/Microsoft Visual Studio/2022/Professional" \
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/Enterprise" \
+      "C:/Program Files/Microsoft Visual Studio/2022/Enterprise" ; do \
+        if [ -n "$$root" ] && [ -f "$$root/VC/Auxiliary/Build/vcvars64.bat" ]; then echo "$$root"; exit 0; fi; \
+      done)
+endif
+# Last resort, only a path *shape*: nothing here depends on one particular
+# machine, and the real check is in the all: recipe, which prints the path it
+# looked at and how to pass VS_BUILDTOOLS_ROOT by hand.
+VS_BUILDTOOLS_ROOT ?= C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools
+
+VS_MSVC_ROOT ?= $(VS_BUILDTOOLS_ROOT)/VC/Tools/MSVC
+V180_CUSTOMIZATIONS := $(VS_BUILDTOOLS_ROOT)/MSBuild/Microsoft/VC/v180/BuildCustomizations
+CUDA_VS_EXT_DIR := $(CUDA_ROOT)/extras/visual_studio_integration/MSBuildExtensions
+
+# --- CUDA version ------------------------------------------------------------
+CUDA_VER := $(shell "$(CUDA_ROOT)/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+ifeq ($(CUDA_VER),)
+  CUDA_VER := $(shell nvcc --version 2>/dev/null | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+endif
+
+# --- Which MSVC toolset goes with which CUDA release -------------------------
+# nvcc rejects a host compiler newer than the one its release was validated
+# against, and a too-old toolset is the classic way to end up with a cudafe++
+# 0xC0000005 crash, so the pair that has actually been validated on a real build
+# is pinned here, one line per CUDA release (MSVC_FOR_<major>_<minor>). A release
+# that is not in the table is *not* guessed at: the newest installed toolset is
+# used instead and the log says so, which leaves nvcc free to either accept it or
+# explain in its own words why it cannot.
+MSVC_FOR_13_3 := 14.51
+RECOMMENDED_MSVC := $(MSVC_FOR_$(subst .,_,$(CUDA_VER)))
+
+# helper: $(call EXISTS,path) -> "yes" when the file exists. Uses $(shell test)
+# rather than $(wildcard) because $(wildcard) word-splits on spaces and every
+# Visual Studio / CMake path on this machine contains them.
+EXISTS = $(shell test -f "$(1)" && echo yes)
+
+ifneq ($(RECOMMENDED_MSVC),)
+  INSTALLED_MSVC := $(shell ls -1 "$(VS_MSVC_ROOT)" 2>/dev/null | grep -E "^$(RECOMMENDED_MSVC)\." | sort -V | tail -n 1)
+endif
+ifneq ($(INSTALLED_MSVC),)
+  MSVC_MSG := Selected MSVC toolset: $(INSTALLED_MSVC) (validated for CUDA $(CUDA_VER))
+else
+  FALLBACK_MSVC := $(shell ls -1 "$(VS_MSVC_ROOT)" 2>/dev/null | sort -V | tail -n 1)
+  ifneq ($(FALLBACK_MSVC),)
+    ifneq ($(RECOMMENDED_MSVC),)
+      MSVC_MSG := WARNING: validated MSVC toolset $(RECOMMENDED_MSVC) not found under $(VS_MSVC_ROOT); falling back to installed toolset $(FALLBACK_MSVC) for CUDA $(CUDA_VER)
+    else ifneq ($(CUDA_VER),)
+      MSVC_MSG := NOTE: no validated MSVC toolset pair recorded for CUDA $(CUDA_VER); using installed toolset $(FALLBACK_MSVC). If this build succeeds, record it as MSVC_FOR_$(subst .,_,$(CUDA_VER)) := $(word 1,$(subst ., ,$(FALLBACK_MSVC))).$(word 2,$(subst ., ,$(FALLBACK_MSVC)))
+    else
+      MSVC_MSG := WARNING: CUDA version unknown (no nvcc under $(CUDA_ROOT)); using installed toolset $(FALLBACK_MSVC)
+    endif
+  else
+    MSVC_MSG := WARNING: no MSVC toolset found under $(VS_MSVC_ROOT); using whatever cl.exe vcvars64.bat puts on PATH
+  endif
+endif
+
+# --- Pin the host toolchain for the Ninja build ------------------------------
+TOOLSET_VER := $(if $(INSTALLED_MSVC),$(INSTALLED_MSVC),$(FALLBACK_MSVC))
+VCVARS_BAT := $(VS_BUILDTOOLS_ROOT)/VC/Auxiliary/Build/vcvars64.bat
+VCVARS_VER := $(word 1,$(subst ., ,$(TOOLSET_VER))).$(word 2,$(subst ., ,$(TOOLSET_VER)))
+VCVARS_VER_ARG := $(if $(TOOLSET_VER),-vcvars_ver=$(VCVARS_VER),)
+MSVC_CL := $(VS_MSVC_ROOT)/$(TOOLSET_VER)/bin/HostX64/x64/cl.exe
+
+ifeq ($(call EXISTS,$(MSVC_CL)),yes)
+  HOST_CC_ARGS := -DCMAKE_C_COMPILER="$(MSVC_CL)" -DCMAKE_CXX_COMPILER="$(MSVC_CL)" -DCMAKE_CUDA_HOST_COMPILER="$(MSVC_CL)"
+else
+  HOST_CC_ARGS :=
+endif
+
+# CMake: prefer a recent standalone install, then the CMake bundled with the
+# Visual Studio instance we just located, then whatever is on PATH. Rtools'
+# bundled CMake 3.31 is old enough to be a liability with CUDA 13.
+CMAKE_STANDALONE ?= C:/Program Files/CMake/bin/cmake.exe
+CMAKE_VS_BUNDLED := $(VS_BUILDTOOLS_ROOT)/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe
+ifneq ($(call EXISTS,$(CMAKE_STANDALONE)),)
+  CMAKE_BIN := $(CMAKE_STANDALONE)
+  CMAKE_HOW := standalone
+else ifneq ($(call EXISTS,$(CMAKE_VS_BUNDLED)),)
+  CMAKE_BIN := $(CMAKE_VS_BUNDLED)
+  CMAKE_HOW := Visual Studio bundled
+else
+  CMAKE_BIN := cmake
+  CMAKE_HOW := PATH (unpinned)
+endif
+
+# Ninja: vcvars64.bat already puts the VS-bundled ninja on PATH, but pin it
+# explicitly when we can see it so the choice never depends on PATH order.
+NINJA_VS_BUNDLED := $(VS_BUILDTOOLS_ROOT)/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe
+ifneq ($(call EXISTS,$(NINJA_VS_BUNDLED)),)
+  NINJA_BIN := $(NINJA_VS_BUNDLED)
+  NINJA_ARG := -DCMAKE_MAKE_PROGRAM="$(NINJA_VS_BUNDLED)"
+else
+  NINJA_BIN := $(shell command -v ninja 2>/dev/null)
+  NINJA_ARG :=
+endif
+
+BUILD_BAT := cuda-build.bat
+
+.PHONY: clean all prepare-cuda-vs
+
+# R invokes this Makefile without an explicit goal, and make would pick the
+# first target (prepare-cuda-vs) instead of the real build. prepare-cuda-vs
+# only matters for the MSBuild/Visual Studio generator; the Ninja build never
+# needs those .props/.targets files, so it must not be the default goal.
+.DEFAULT_GOAL := all
+
+prepare-cuda-vs:
+	@if ls "$(V180_CUSTOMIZATIONS)"/CUDA*.props >/dev/null 2>&1; then \
+		echo "[CUDA-VS] Integration already present in v180 BuildCustomizations."; \
+	elif ls "$(CUDA_VS_EXT_DIR)"/CUDA*.props >/dev/null 2>&1; then \
+		echo "[CUDA-VS] Copying CUDA MSBuild integration files from '$(CUDA_VS_EXT_DIR)' to '$(V180_CUSTOMIZATIONS)'..."; \
+		mkdir -p "$(V180_CUSTOMIZATIONS)" && \
+		cp "$(CUDA_VS_EXT_DIR)"/CUDA*.props \
+		   "$(CUDA_VS_EXT_DIR)"/CUDA*.targets \
+		   "$(CUDA_VS_EXT_DIR)"/CUDA*.xml \
+		   "$(CUDA_VS_EXT_DIR)"/Nvda.Build.CudaTasks*.dll \
+		   "$(V180_CUSTOMIZATIONS)/" && \
+		echo "[CUDA-VS] Integration copied successfully." || \
+		echo "[CUDA-VS] WARNING: Could not copy to v180 BuildCustomizations (run with write permissions or use Ninja)."; \
+	else \
+		echo "[CUDA-VS] WARNING: No CUDA *.props found in '$(CUDA_VS_EXT_DIR)'."; \
+	fi
+
+export CUDACXX := $(CUDA_ROOT)/bin/nvcc.exe
 
 all:
-	(cd "../build" && cmake -G "Visual Studio 17 2022" "../src/"$(BT2_DIR) && cmake --build . --parallel 4 --config Release)
-	cd "../build" && cp nvBWT/Release/nvBWT.exe ../inst
-	cd "../build" && cp nvBowtie/Release/nvBowtie.exe ../inst
-	cd "../build" && cp nvbio-test/Release/nvbio-test.exe ../inst
+	@echo "[CFG] CUDA_ROOT      = $(CUDA_ROOT)"
+	@echo "[CFG] CUDA_VER       = $(if $(CUDA_VER),$(CUDA_VER),unknown)"
+	@echo "[CFG] CUDACXX        = $(CUDACXX)"
+	@echo "[CFG] VS root        = $(VS_BUILDTOOLS_ROOT)"
+	@echo "[CFG] MSVC toolset   = $(if $(TOOLSET_VER),$(TOOLSET_VER),NOT FOUND)"
+	@echo "[CFG] vcvars64.bat   = $(VCVARS_BAT) $(VCVARS_VER_ARG)"
+	@echo "[CFG] host cl.exe    = $(if $(MSVC_CL),$(MSVC_CL),from vcvars PATH)"
+	@echo "[CFG] cmake          = $(CMAKE_BIN)  ($(CMAKE_HOW))"
+	@echo "[CFG] ninja          = $(if $(NINJA_BIN),$(NINJA_BIN),from vcvars PATH)"
+	@echo "[CFG] nvbio sources  = $(CURDIR)/$(BT2_DIR)"
+	@echo "[MSVC] $(MSVC_MSG)"
+	@mkdir -p "../build" "../inst"
+	@if [ ! -f "$(VCVARS_BAT)" ]; then \
+		echo "[ERR] vcvars64.bat not found at: $(VCVARS_BAT)"; \
+		echo "[ERR] Auto-detected no usable Visual Studio. Pass the root explicitly, e.g.:"; \
+		echo "[ERR]   make -f Makefile.win VS_BUILDTOOLS_ROOT=\"C:/Program Files/Microsoft Visual Studio/2022/Community\""; \
+		exit 1; \
+	fi
+	@printf '%s\n' \
+	'@echo off' \
+	'cd /d "%~dp0"' \
+	'echo [DBG] ===== $(BUILD_BAT) generated by Makefile.win =====' \
+	'echo [DBG] cwd            = %CD%' \
+	'echo [DBG] CUDA_PATH      = %CUDA_PATH%' \
+	'echo [DBG] CUDACXX        = %CUDACXX%' \
+	'echo [DBG] calling vcvars : "$(VCVARS_BAT)" $(VCVARS_VER_ARG)' \
+	'call "$(VCVARS_BAT)" $(VCVARS_VER_ARG)' \
+	'if errorlevel 1 (echo [ERR] vcvars64.bat failed & exit /b 1)' \
+	'echo [DBG] VCToolsInstallDir = %VCToolsInstallDir%' \
+	'echo [DBG] cl.exe         :' \
+	'where cl || (echo [ERR] no cl.exe after vcvars64.bat & exit /b 1)' \
+	'cl 2>&1 | findstr /i /c:"Version" & echo [DBG] ^^ host compiler nvcc will use' \
+	'echo [DBG] ninja          :' \
+	'where ninja || (echo [ERR] no ninja after vcvars64.bat & exit /b 1)' \
+	'ninja --version' \
+	'echo [DBG] cmake          : "$(CMAKE_BIN)"' \
+	'"$(CMAKE_BIN)" --version || (echo [ERR] cmake not runnable & exit /b 1)' \
+	'echo [DBG] ===== CMake configure =====' \
+	'"$(CMAKE_BIN)" -G Ninja -DCMAKE_BUILD_TYPE=Release $(HOST_CC_ARGS) $(NINJA_ARG) "../src/$(BT2_DIR)"' \
+	'if errorlevel 1 (echo [ERR] CMake configure failed & exit /b 1)' \
+	'echo [DBG] ===== CMake build (-j $(JOBS)) =====' \
+	'"$(CMAKE_BIN)" --build . -j $(JOBS)' \
+	'if errorlevel 1 (echo [ERR] CMake build failed & exit /b 1)' \
+	'echo [DBG] ===== build finished OK =====' \
+	'exit /b 0' \
+	> "../build/$(BUILD_BAT)"
+	@echo "[CFG] wrote ../build/$(BUILD_BAT) (replayable by hand from cmd)"
+	(cd "../build" && rm -rf CMakeCache.txt CMakeFiles && cmd //c "$(BUILD_BAT)")
+	cd "../build" && \
+	for exe in nvBWT/nvBWT.exe nvBowtie/nvBowtie.exe nvbio-test/nvbio-test.exe; do \
+		if [ -f "$$exe" ]; then \
+			cp -f "$$exe" ../inst/ && echo "[INST] Copied $$exe -> ../inst/"; \
+		else \
+			echo "[WARN] Missing $$exe"; \
+		fi; \
+	done
 
 clean:
-	(cd "../build")
-	rm -f nvBWT.exe
-	rm -f nvBowtie.exe
-	rm -f nvbio-test.exe
-	rm ../inst/nvBWT.exe
-	rm ../inst/nvBowtie.exe
-	rm ../inst/nvbio-test.exe
-
+	rm -rf ../build/CMakeCache.txt ../build/CMakeFiles ../build/$(BUILD_BAT)
+	rm -f ../inst/nvBWT.exe ../inst/nvBowtie.exe ../inst/nvbio-test.exe ../inst/nvFM-server.exe

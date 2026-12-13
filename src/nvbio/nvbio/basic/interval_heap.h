@@ -105,12 +105,19 @@ template <typename Iterator, typename Compare>
 NVBIO_FORCEINLINE NVBIO_HOST_DEVICE
 void sort_interval_heap (Iterator first, Iterator last, Compare compare);
 //! @brief Finds the largest subrange that qualifies as an interval heap.
+// NOTE: deliberately __host__-only, unlike the functions above. These two
+// validators use try/catch to implement their documented "non-throwing"
+// guarantee, and CUDA device code does not support exception handling -- with
+// -rdc=true a __device__ copy of the body makes nvcc fail with "device code
+// does not support exception handling". Nothing in nvbio calls them from the
+// device (priority_deque only uses make/push/pop/update_interval_heap), so
+// keeping them host-only preserves the host behaviour exactly.
 template <typename Iterator, typename Compare>
-NVBIO_FORCEINLINE NVBIO_HOST_DEVICE
+NVBIO_HOST
 Iterator is_interval_heap_until (Iterator first, Iterator last,Compare compare);
 //! @brief Checks whether the range is an interval heap.
 template <typename Iterator, typename Compare>
-NVBIO_FORCEINLINE NVBIO_HOST_DEVICE
+NVBIO_HOST
 bool is_interval_heap (Iterator first, Iterator last, Compare compare);
 
 // utility swap

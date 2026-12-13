@@ -1,4 +1,18 @@
 cmake_minimum_required(VERSION 3.22)
+#set(CMAKE_CXX_STANDARD 03)
+#set(CMAKE_CXX_STANDARD_REQUIRED ON)
+#set(CMAKE_CXX_FLAGS "-std=c++14") # something may error caused by nvcc
+
+if(WIN32)
+  if(NOT DEFINED CMAKE_GENERATOR_PLATFORM)
+    set(CMAKE_GENERATOR_PLATFORM "x64" CACHE STRING "Target platform" FORCE)
+  endif()
+
+  if(NOT DEFINED CMAKE_GENERATOR_TOOLSET)
+    set(CMAKE_GENERATOR_TOOLSET "version=14.51" CACHE STRING "MSVC toolset version" FORCE)
+  endif()
+endif()
+#define CCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING
 
 message(WARNING "CUDACXX=$ENV{CUDACXX}")
 message(WARNING "PATH=$ENV{PATH}")
@@ -124,17 +138,19 @@ endif()
 
 project(nvBio LANGUAGES CXX CUDA)
 
-execute_process(
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../../inst/scripts/check_requirements.sh
-    OUTPUT_VARIABLE DIAGNOSTIC_OUTPUT
-    ERROR_VARIABLE DIAGNOSTIC_ERROR
-    RESULT_VARIABLE DIAGNOSTIC_RESULT
-)
+if(UNIX AND NOT APPLE)
+    execute_process(
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../../inst/scripts/check_requirements.sh
+        OUTPUT_VARIABLE DIAGNOSTIC_OUTPUT
+        ERROR_VARIABLE DIAGNOSTIC_ERROR
+        RESULT_VARIABLE DIAGNOSTIC_RESULT
+    )
 
-message(WARNING "--- CUDA Environment Diagnostic ---\n${DIAGNOSTIC_OUTPUT}\n")
+    message(WARNING "--- CUDA Environment Diagnostic ---\n${DIAGNOSTIC_OUTPUT}\n${DIAGNOSTIC_ERROR}\n")
 
-if (NOT DIAGNOSTIC_RESULT EQUAL 0)
-    message(FATAL_ERROR "CUDA environment check failed (code: ${DIAGNOSTIC_RESULT}).")
+    if (NOT DIAGNOSTIC_RESULT EQUAL 0)
+        message(FATAL_ERROR "CUDA environment check failed (code: ${DIAGNOSTIC_RESULT}).")
+    endif()
 endif()
 
 # *** FIX: Set CMAKE_CUDA_COMPILER unconditionally and BEFORE find_package(CUDA) ***
@@ -292,6 +308,29 @@ find_package(Thrust REQUIRED)
 find_package(CUB REQUIRED)
 find_package(Doxygen)
 
+# MSVC conformance flags required by CCCL (Thrust/CUB/libcudacxx shipped with the
+# CUDA toolkit). Without them, cuda/std/__cccl/preprocessor.h aborts with fatal
+# error C1189 ("the MSVC traditional preprocessor is being used"). The toolkit's
+# libcudacxx-config.cmake only attaches these flags to targets that LINK
+# libcudacxx::libcudacxx, which our targets do not; attach them to every target
+# instead. Generator expressions keep this a no-op on non-MSVC hosts, so the
+# Linux/macOS builds are unaffected.
+if(MSVC)
+  add_compile_options(
+    "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:__cplusplus>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:preprocessor>"
+    "$<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=/Zc:__cplusplus>"
+    "$<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=/Zc:preprocessor>")
+  # windef.h (pulled in by windows.h on Windows) defines function-like min/max
+  # macros that collide with nvbio's nvbio::min/nvbio::max overloads
+  # (nvbio/basic/numbers.h) and with CCCL/CUB's cuda::std::numeric_limits<T>::max()
+  # /lowest() (cccl/cub/util_type.cuh), producing C2143/C2447/C2589 errors.
+  # NOMINMAX tells windows.h not to define those macros. This sits inside the
+  # if(MSVC) block, so it is never applied on Linux/macOS; those builds are
+  # completely untouched.
+  add_compile_definitions(NOMINMAX)
+endif()
+
 #enable_language(CUDA)
 
 find_package(OpenMP REQUIRED)
@@ -379,8 +418,11 @@ else()
     -use_fast_math")
 endif()
 
-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Wno-unused-result -Wno-deprecated-enum-enum-conversion -Wno-deprecated-declarations -Wno-deprecated-gpu-targets -diag-suppress 20011 -diag-suppress 20014 -diag-suppress 68 -diag-suppress 1650 -diag-suppress 177 -diag-suppress 186")
-
+if(NOT MSVC)
+  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Wno-unused-result -Wno-deprecated-enum-enum-conversion -Wno-deprecated-declarations -Wno-deprecated-gpu-targets")
+endif()
+  
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -diag-suppress 20011 -diag-suppress 20014 -diag-suppress 68 -diag-suppress 1650 -diag-suppress 177 -diag-suppress 186")
 
 set(cudpp_INCLUDE_DIRS ${NVBIO_SOURCE_ROOT})
 
@@ -397,7 +439,9 @@ include_directories(${NVBIO_SOURCE_ROOT})
 include_directories("${NVBIO_SOURCE_ROOT}/contrib")
 include_directories("${NVBIO_SOURCE_ROOT}/contrib/crc")
 include_directories("${NVBIO_SOURCE_ROOT}/contrib/bamtools")
-include_directories("${CUDA_TOOLKIT_ROOT_DIR}/targets/x86_64-linux/include")
+if(UNIX AND NOT APPLE AND CUDA_TOOLKIT_ROOT_DIR)
+  include_directories("${CUDA_TOOLKIT_ROOT_DIR}/targets/x86_64-linux/include")
+endif()
 include_directories(SYSTEM "${NVBIO_SOURCE_ROOT}/contrib/moderngpu/include")
 
 # export our include directories in the cache for external projects to pick up

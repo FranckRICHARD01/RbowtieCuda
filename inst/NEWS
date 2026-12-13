@@ -1,5 +1,17 @@
 CHANGES 
 -----------------------
+* 2026-12-13
+  RbowtieCuda version 1.6.1
+
+  - Windows is now a supported platform, and Bioconductor is told so: .BBSoptions and
+    Config/Bioconductor/UnsupportedPlatforms no longer exclude Windows (macOS is unchanged). Building on
+    Windows goes through src/Makefile.win, which now does for Windows what configure and src/Makefile do
+    on Linux: it finds the toolkit through CUDA_PATH, finds the compiler with vswhere.exe, selects the
+    MSVC toolset that the installed CUDA release accepts (14.51 for CUDA 13.3) and says in the build log
+    when it has to fall back to another one, then builds nvbio with CMake and installs nvBWT, nvBowtie
+    and nvbio-test next to the R code. Verified on an RTX 5070 (sm_120): index build, index load and
+    alignment all run, at a 95.4% overall alignment rate on the bundled test data.
+
 * 2026-11-18
   RbowtieCuda version 1.5.8
 

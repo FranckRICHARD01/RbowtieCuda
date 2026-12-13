@@ -36,6 +36,16 @@
 
 #include <zlib/zlib.h>
 
+// The Windows SDK defines DUPLICATE as 0x06 in <nb30.h>, which <windows.h>
+// includes (through zlib's zconf.h) unless WIN32_LEAN_AND_MEAN is set. Left
+// alone, that macro clobbers the DUPLICATE enumerator of the SAM flag enum
+// below, producing "error: expected an identifier". nvbio never uses NetBIOS,
+// so dropping the macro is safe. Not needed on Linux/macOS, where zlib's
+// zconf.h does not include <windows.h>.
+#if defined(_WIN32) && defined(DUPLICATE)
+#undef DUPLICATE
+#endif
+
 namespace nvbio {
 namespace io {
 

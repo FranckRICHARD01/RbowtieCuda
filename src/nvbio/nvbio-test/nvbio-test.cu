@@ -91,6 +91,16 @@ enum Tests {
 
 int main(int argc, char* argv[])
 {
+    // Unbuffer stderr from the very first statement. R captures this binary with
+    // system2(..., stdout = "", stderr = ""), i.e. stderr is a pipe, and the MSVC
+    // CRT then buffers it: on an abnormal exit (stack overflow, abort, driver
+    // fault) everything still sitting in the 4 KiB buffer is lost, which is
+    // exactly the case where the log matters -- that is how a crash reduced
+    // itself to the single line "Process exited with status 253" with no test
+    // name and no last fprintf. Unbuffered, every line reaches R as it is
+    // produced. Costs nothing measurable: these logs are tiny.
+    setvbuf( stderr, NULL, _IONBF, 0 );
+
     try
     {
         crcInit();

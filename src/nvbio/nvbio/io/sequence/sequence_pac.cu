@@ -40,7 +40,7 @@ namespace { // anonymous namespace
 template <typename T>
 uint64 block_fread(T* dst, const uint64 n, FILE* file)
 {
-#if defined(WIN32)
+#if defined(_WIN32)
     // use blocked reads on Windows, which seems to otherwise become less responsive while reading.
     const uint64 BATCH_SIZE = 16*1024*1024;
     for (uint64 batch_begin = 0; batch_begin < n; batch_begin += BATCH_SIZE)
